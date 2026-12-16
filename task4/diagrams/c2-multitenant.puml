@@ -1,0 +1,153 @@
+@startuml
+title GoFuture — C2 Multi-Tenant Platform (Bridge Model, Multi-Region)
+
+skinparam componentStyle rectangle
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+
+actor "Партнёр (админ)" as PartnerAdmin
+actor "Пользователь партнёра" as PartnerUser
+actor "Пассажир / Водитель" as EndUser
+actor "SRE / Platform Admin" as SRE
+
+legend
+  <b>Изменения (Task4):</b>
+  <back:#C8E6C9>блок</back> — крупные новые блоки (окно изменений)
+  <back:#4CAF50>элемент</back> — небольшие новые элементы
+endlegend
+
+node "GoFuture Multi-Tenant Platform" {
+
+  package "Control Plane (Pool, Global)" #C8E6C9 {
+    [API Gateway] as GW #4CAF50
+    [Tenant Manager] as TM #4CAF50
+    [Onboarding Workflow] as Onboarding #4CAF50
+    [Keycloak Organizations] as Keycloak #4CAF50
+    [Config / Feature Flags] as FF #4CAF50
+    [Tenant Registry] as Registry #4CAF50
+  }
+
+  package "Observability (Pool, Global)" #C8E6C9 {
+    [OTel Collector] as OTel #4CAF50
+    [Prometheus / Mimir] as Prom #4CAF50
+    [Loki] as Loki #4CAF50
+    [Tempo] as Tempo #4CAF50
+    [Grafana] as Grafana #4CAF50
+    [Alertmanager] as AM #4CAF50
+  }
+
+  package "Security (Global)" #C8E6C9 {
+    [AWS WAF] as WAF #4CAF50
+    [AWS Firewall Manager] as FMS #4CAF50
+    [AWS Network Firewall] as NFW #4CAF50
+  }
+
+  package "Data Plane — Pooled (per region)" {
+    [Notification Service] as Notification
+    [Analytics Service] as Analytics
+    [Geo Service] as Geo
+  }
+
+  package "Data Plane — Siloed (per tenant)" {
+    [Booking Service] as Booking
+    [Payment Service] as Payment
+    [Driver Service] as Driver
+  }
+
+  database "Shared DB\n(tenant_id + RLS)" as SharedDB
+  database "Tenant DB\n(Booking)" as BookingDB
+  database "Tenant DB\n(Payment)" as PaymentDB
+  database "Tenant DB\n(Driver)" as DriverDB
+  queue "Event Bus\n(Kafka, tenant_id)" as Bus
+}
+
+cloud "Регионы (Task3)" {
+  [Сингапур SEA] as SG
+  [Джакарта ID] as ID
+  [Сан-Паулу LATAM] as SP
+}
+
+PartnerAdmin --> WAF : self-service portal
+PartnerUser --> WAF : SSO (OIDC/SAML)
+EndUser --> WAF : mobile API
+SRE --> Grafana
+
+WAF --> GW
+FMS --> WAF : централизованные правила
+FMS --> NFW : политики
+NFW --> GW : инспекция
+
+GW --> Keycloak : authn / authz
+GW --> TM : tenant resolution
+GW --> Onboarding : tenant provisioning
+GW --> FF : per-tenant config
+TM --> Registry : tenant metadata
+Onboarding --> Keycloak : create Organization
+Onboarding --> Booking : provision silo в регионе тенанта
+Onboarding --> Payment : provision silo в регионе тенанта
+Onboarding --> SharedDB : tenant_id setup
+Registry --> SG : metadata
+Registry --> ID : metadata
+Registry --> SP : metadata
+
+GW --> Notification
+GW --> Analytics
+GW --> Geo
+GW --> Booking
+GW --> Payment
+GW --> Driver
+
+Notification --> SharedDB : tenant_id
+Analytics --> SharedDB : tenant_id
+Geo --> SharedDB : tenant_id
+Booking --> BookingDB : dedicated, регион тенанта
+Payment --> PaymentDB : dedicated, регион тенанта
+Driver --> DriverDB : dedicated, регион тенанта
+
+Booking --> Bus : tenant events
+Payment --> Bus : tenant events
+Driver --> Bus : tenant events
+Notification <-- Bus
+Analytics <-- Bus
+
+Notification --> OTel
+Analytics --> OTel
+Geo --> OTel
+Booking --> OTel
+Payment --> OTel
+Driver --> OTel
+OTel --> Prom : tenant_id
+OTel --> Loki : tenant_id
+OTel --> Tempo : tenant_id
+Prom --> Grafana
+Loki --> Grafana
+Tempo --> Grafana
+Prom --> AM
+
+note right of Keycloak
+  Organizations:
+  каждая организация = партнёр-тенант
+  SSO (OIDC/SAML), RBAC, SCIM
+  Атрибуты: region, isolation_model
+end note
+
+note bottom of SharedDB
+  Pool-модель:
+  tenant_id в каждой записи + RLS
+  Per-tenant rate limiting
+end note
+
+note bottom of BookingDB
+  Silo-модель:
+  отдельная БД на тенанта
+  в регионе регистрации партнёра
+  (data residency)
+end note
+
+note bottom of Prom
+  Per-tenant observability:
+  tenant_id в каждом сигнале
+  + per-tenant rate limiting
+  + дашборды для админа партнёра
+end note
+@enduml

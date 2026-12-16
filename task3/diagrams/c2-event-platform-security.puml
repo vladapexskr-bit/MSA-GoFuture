@@ -1,0 +1,152 @@
+@startuml
+title GoFuture — C2 Event-Driven Platform + Security (WAF, Firewall)
+
+skinparam componentStyle rectangle
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+
+actor "Пользователь" as User
+actor "Партнёр" as Partner
+
+node "GoFuture Platform" {
+
+  package "Edge / Security (NEW)" #lightgreen {
+    [AWS WAF] as WAF #green
+    [AWS Shield Advanced] as Shield #green
+    [AWS Firewall Manager] as FMS #green
+    [AWS Network Firewall] as NFW #green
+  }
+
+  package "Event Producers" {
+    [Booking Service] as Booking
+    [Driver Service] as Driver
+    [Pricing Service] as Pricing
+    [Payment Service] as Payment
+    [Notification Service] as Notification
+    [Fraud Service] as Fraud
+    [Analytics Service] as Analytics
+  }
+
+  package "Event Backbone (Kafka)" {
+    [Schema Registry] as Schema
+    queue "booking.events" as TBooking
+    queue "driver.location" as TDriver
+    queue "pricing.events" as TPricing
+    queue "payment.events" as TPayment
+    queue "notification.events" as TNotification
+    queue "analytics.events" as TAnalytics
+    queue "fraud.events" as TFraud
+    queue "saga.commands / saga.replies" as TSaga
+    queue "dlq.*" as DLQ
+  }
+
+  package "Stream Processing" {
+    [Kafka Streams Apps] as KStreams
+    [Apache Flink Jobs] as Flink
+  }
+
+  package "Saga Orchestration" {
+    [Saga Orchestrator] as Saga
+  }
+
+  package "Observability" {
+    [JMX Exporter] as JMX
+    [Kafka Exporter] as KExporter
+    [OTel Collector] as OTel
+    [Prometheus / Mimir] as Prom
+    [Grafana] as Grafana
+    [Loki] as Loki
+    [Tempo] as Tempo
+    [Alertmanager] as AM
+  }
+}
+
+User --> WAF : HTTPS
+Partner --> WAF
+WAF --> Booking : защищённый трафик
+WAF --> Driver
+WAF --> Payment
+
+FMS --> WAF : централизованные правила
+FMS --> NFW : политики Network Firewall
+Shield --> WAF : DDoS-защита
+
+Booking --> NFW : исходящий трафик
+Driver --> NFW
+Payment --> NFW
+NFW --> Schema : инспекция
+
+Booking --> TBooking
+Driver --> TDriver
+Pricing --> TPricing
+Payment --> TPayment
+Notification --> TNotification
+Fraud --> TFraud
+Analytics --> TAnalytics
+
+TBooking --> KStreams
+TDriver --> KStreams
+TPricing --> KStreams
+TPricing --> Flink
+TPayment --> Flink
+TFraud --> Flink
+TAnalytics --> KStreams
+
+KStreams --> TBooking
+KStreams --> TPricing
+KStreams --> TAnalytics
+Flink --> TPricing
+Flink --> TFraud
+Flink --> TAnalytics
+
+Saga --> TSaga
+Booking --> TSaga
+Driver --> TSaga
+Pricing --> TSaga
+Payment --> TSaga
+TSaga --> Saga
+
+Booking --> DLQ
+Driver --> DLQ
+Pricing --> DLQ
+Payment --> DLQ
+KStreams --> DLQ
+Flink --> DLQ
+
+Booking --> JMX
+Driver --> JMX
+Pricing --> JMX
+Payment --> JMX
+KStreams --> OTel
+Flink --> OTel
+Saga --> OTel
+JMX --> Prom
+KExporter --> Prom
+OTel --> Prom
+OTel --> Loki
+OTel --> Tempo
+Prom --> Grafana
+Loki --> Grafana
+Tempo --> Grafana
+Prom --> AM
+
+note right of WAF
+  НОВОЕ (зеленое):
+  AWS WAF на ALB/API Gateway/CloudFront.
+  OWASP Top 10, bot control, rate limiting.
+end note
+
+note bottom of FMS
+  НОВОЕ (зеленое):
+  AWS Firewall Manager —
+  централизованное управление
+  WAF-правилами во всех регионах.
+end note
+
+note bottom of NFW
+  НОВОЕ (зеленок):
+  AWS Network Firewall —
+  инспекция VPC-трафика
+  и исходящих соединений.
+end note
+@enduml

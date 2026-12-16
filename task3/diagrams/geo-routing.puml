@@ -1,0 +1,59 @@
+@startuml
+title GoFuture — Геомаршрутизация пользователей
+
+skinparam componentStyle rectangle
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+
+actor "Пользователь SEA" as UserSEA
+actor "Пользователь LATAM" as UserLATAM
+actor "Пользователь Европа" as UserEU
+
+cloud "AWS Global Accelerator\n(anycast IP)" as GA
+cloud "Route 53\n(latency-based routing)" as R53
+
+node "Сингапур (SEA)" {
+  [ALB + WAF] as ALB_SEA
+  [API Gateway] as GW_SEA
+}
+
+node "Джакарта (ID)" {
+  [ALB + WAF] as ALB_ID
+  [API Gateway] as GW_ID
+}
+
+node "Сан-Паулу (LATAM)" {
+  [ALB + WAF] as ALB_LATAM
+  [API Gateway] as GW_LATAM
+}
+
+UserSEA --> GA : ближайшая edge-локация
+UserLATAM --> GA
+UserEU --> GA
+
+GA --> ALB_SEA : health check OK\nмаршрут в Сингапур
+GA --> ALB_ID : health check OK\nмаршрут в Джакарту
+GA --> ALB_LATAM : health check OK\nмаршрут в Сан-Паулу
+
+R53 --> ALB_SEA : fallback\nlatency-based
+R53 --> ALB_ID
+R53 --> ALB_LATAM
+
+ALB_SEA --> GW_SEA
+ALB_ID --> GW_ID
+ALB_LATAM --> GW_LATAM
+
+note right of GA
+  Anycast IP: трафик идёт через
+  ближайшую edge-локацию AWS,
+  затем по приватной сети AWS.
+  Не зависит от DNS TTL.
+end note
+
+note bottom of R53
+  Fallback для клиентов,
+  не поддерживающих Global Accelerator.
+  Health checks → переключение
+  при деградации региона.
+end note
+@enduml

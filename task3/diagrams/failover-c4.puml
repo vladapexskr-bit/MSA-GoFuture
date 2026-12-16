@@ -1,0 +1,73 @@
+@startuml
+title GoFuture — C4 Failover: основные точки отказа и механизмы переключения
+
+skinparam componentStyle rectangle
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+
+actor "Пользователь" as User
+
+node "Global Routing" {
+  [Global Accelerator] as GA
+  [Route 53] as R53
+}
+
+node "Регион A (primary)" {
+  [ALB + WAF] as ALB_A
+  [API Gateway] as GW_A
+  [Booking Service] as Booking_A
+  database "CockroachDB (A)" as DB_A
+  queue "Kafka (A)" as Kafka_A
+}
+
+node "Регион B (secondary)" {
+  [ALB + WAF] as ALB_B
+  [API Gateway] as GW_B
+  [Booking Service] as Booking_B
+  database "CockroachDB (B)" as DB_B
+  queue "Kafka (B)" as Kafka_B
+}
+
+User --> GA
+GA --> ALB_A : primary
+GA --> ALB_B : failover
+
+ALB_A --> GW_A
+ALB_B --> GW_B
+GW_A --> Booking_A
+GW_B --> Booking_B
+Booking_A --> DB_A
+Booking_B --> DB_B
+Booking_A --> Kafka_A
+Booking_B --> Kafka_B
+
+DB_A <--> DB_B : Raft-репликация
+
+note right of GA
+  Точка отказа 1: Global Accelerator.
+  Механизм: health check на регион.
+  При деградации — трафик в регион B.
+  RTO: секунды-минуты.
+end note
+
+note right of ALB_A
+  Точка отказа 2: ALB / API Gateway.
+  Механизм: health check → переключение
+  на ALB_B.
+  RTO: секунды.
+end note
+
+note bottom of DB_A
+  Точка отказа 3: primary БД.
+  Механизм: автоматический failover
+  (CockroachDB) или promotion реплики.
+  RTO: минуты. RPO: секунды.
+end note
+
+note bottom of Kafka_A
+  Точка отказа 4: Kafka-кластер.
+  Механизм: MirrorMaker 2 переключает
+  продюсеров на Kafka_B.
+  RTO: минуты.
+end note
+@enduml
