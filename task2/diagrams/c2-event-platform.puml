@@ -1,0 +1,138 @@
+@startuml
+title GoFuture — C2 Event-Driven Platform (Kafka, Streams/Flink, Saga, Monitoring)
+
+skinparam componentStyle rectangle
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+
+actor "Пассажир / Водитель" as User
+actor "Партнёр" as Partner
+
+node "GoFuture Platform" {
+
+  package "Event Producers" {
+    [Booking Service] as Booking
+    [Driver Service] as Driver
+    [Pricing Service] as Pricing
+    [Payment Service] as Payment
+    [Notification Service] as Notification
+    [Fraud Service] as Fraud
+    [Analytics Service] as Analytics
+  }
+
+  package "Event Backbone (Kafka)" {
+    [Schema Registry] as Schema
+    queue "booking.events\n(48 partitions)" as TBooking
+    queue "driver.location\n(96 partitions)" as TDriver
+    queue "pricing.events\n(24 partitions)" as TPricing
+    queue "payment.events\n(24 partitions)" as TPayment
+    queue "notification.events\n(12 partitions)" as TNotification
+    queue "analytics.events\n(48 partitions)" as TAnalytics
+    queue "fraud.events\n(12 partitions)" as TFraud
+    queue "saga.commands / saga.replies\n(24 partitions each)" as TSaga
+    queue "dlq.*\n(Dead Letter Queue)" as DLQ
+  }
+
+  package "Stream Processing" {
+    [Kafka Streams Apps\n(enrichment, aggregations,\npricing signals)] as KStreams
+    [Apache Flink Jobs\n(dynamic pricing,\nfraud detection, CEP)] as Flink
+  }
+
+  package "Saga Orchestration" {
+    [Saga Orchestrator] as Saga
+  }
+
+  package "Observability" {
+    [JMX Exporter] as JMX
+    [Kafka Exporter] as KExporter
+    [OTel Collector] as OTel
+    [Prometheus / Mimir] as Prom
+    [Grafana] as Grafana
+    [Loki] as Loki
+    [Tempo] as Tempo
+    [Alertmanager] as AM
+  }
+}
+
+cloud "External" {
+  [Schema Registry\n(Confluent / Apicurio)] as ExtSchema
+}
+
+Booking --> TBooking : BookingCreated\nBookingConfirmed\nTripCompleted
+Driver --> TDriver : DriverLocationUpdated
+Pricing --> TPricing : PricingCalculated
+Payment --> TPayment : PaymentAuthorized\nPaymentCaptured
+Notification --> TNotification
+Fraud --> TFraud : FraudDetected
+Analytics --> TAnalytics
+
+Booking --> Schema
+Driver --> Schema
+Pricing --> Schema
+Payment --> Schema
+Schema --> ExtSchema
+
+TBooking --> KStreams
+TDriver --> KStreams
+TPricing --> KStreams
+TPricing --> Flink
+TPayment --> Flink
+TFraud --> Flink
+TAnalytics --> KStreams
+
+KStreams --> TBooking : enriched events
+KStreams --> TPricing : pricing signals
+KStreams --> TAnalytics : aggregates
+Flink --> TPricing : dynamic price
+Flink --> TFraud : fraud score
+Flink --> TAnalytics : metrics
+
+Saga --> TSaga : commands
+Booking --> TSaga : replies
+Driver --> TSaga : replies
+Pricing --> TSaga : replies
+Payment --> TSaga : replies
+TSaga --> Saga : replies
+
+Booking --> DLQ
+Driver --> DLQ
+Pricing --> DLQ
+Payment --> DLQ
+KStreams --> DLQ
+Flink --> DLQ
+
+Booking --> JMX
+Driver --> JMX
+Pricing --> JMX
+Payment --> JMX
+KStreams --> OTel
+Flink --> OTel
+Saga --> OTel
+JMX --> Prom
+KExporter --> Prom
+OTel --> Prom
+OTel --> Loki
+OTel --> Tempo
+Prom --> Grafana
+Loki --> Grafana
+Tempo --> Grafana
+Prom --> AM
+
+note right of TBooking
+  Ключ партиционирования = {region}:{booking_id}
+  Порядок событий в рамках региона + параллелизм
+end note
+
+note bottom of Saga
+  Оркестрация для критических потоков:
+  ReserveDriver → CalculatePrice →
+  AuthorizePayment → ConfirmBooking
+  с компенсациями при ошибках
+end note
+
+note bottom of Prom
+  Ключевая метрика: consumer lag
+  + broker JMX, under-replicated
+  partitions, latency, error rate
+end note
+@enduml

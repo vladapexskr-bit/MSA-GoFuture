@@ -1,0 +1,67 @@
+@startuml
+title GoFuture — Схема репликации данных между регионами
+
+skinparam componentStyle rectangle
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+
+node "Регион SEA — Сингапур (ap-southeast-1)" {
+  [API Gateway SEA] as GW_SEA
+  [Booking Service] as Booking_SEA
+  [Driver Service] as Driver_SEA
+  [Payment Service] as Payment_SEA
+  database "CockroachDB\n(SEA)" as CRDB_SEA
+  database "PostgreSQL\nDriver/Geo" as PG_SEA
+  queue "Kafka SEA" as Kafka_SEA
+}
+
+node "Регион Индонезия — Джакарта (ap-southeast-3)" {
+  [API Gateway ID] as GW_ID
+  [Booking Service] as Booking_ID
+  [Driver Service] as Driver_ID
+  database "CockroachDB\n(ID)" as CRDB_ID
+  database "PostgreSQL\nDriver/Geo" as PG_ID
+  queue "Kafka ID" as Kafka_ID
+}
+
+node "Регион LATAM — Сан-Паулу (sa-east-1)" {
+  [API Gateway LATAM] as GW_LATAM
+  [Booking Service] as Booking_LATAM
+  [Driver Service] as Driver_LATAM
+  [Payment Service] as Payment_LATAM
+  database "CockroachDB\n(LATAM)" as CRDB_LATAM
+  database "PostgreSQL\nDriver/Geo" as PG_LATAM
+  queue "Kafka LATAM" as Kafka_LATAM
+}
+
+CRDB_SEA <--> CRDB_ID : Raft-консенсус\n(strong consistency)\nRPO=0 / RTO=минуты
+CRDB_SEA <--> CRDB_LATAM : Raft-консенсус\nRPO=секунды / RTO=минуты
+
+PG_SEA <--> PG_ID : логическая репликация / CDC\nRPO=секунды / RTO=минуты
+PG_SEA <--> PG_LATAM : логическая репликация / CDC\nRPO=секунды / RTO=минуты
+
+Kafka_SEA <--> Kafka_ID : MirrorMaker 2\nRPO=секунды / RTO=минуты
+Kafka_SEA <--> Kafka_LATAM : MirrorMaker 2\nRPO=секунды / RTO=минуты
+
+note right of CRDB_SEA
+  Критические данные (платежи, Booking):
+  CockroachDB / Aurora Global
+  Strong consistency
+  RPO=0 в пределах региона,
+  секунды между регионами
+end note
+
+note bottom of PG_SEA
+  Driver / Geo:
+  PostgreSQL + CDC
+  Eventual consistency
+  RPO=секунды
+end note
+
+note bottom of Kafka_SEA
+  Notification / Analytics:
+  Kafka MirrorMaker 2
+  Eventual consistency
+  RPO=секунды-минуты
+end note
+@enduml

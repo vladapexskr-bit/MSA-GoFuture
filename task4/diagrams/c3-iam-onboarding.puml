@@ -1,0 +1,72 @@
+@startuml
+title GoFuture — C3 IAM & Partner Onboarding Flow
+
+skinparam componentStyle rectangle
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+
+actor "Партнёр (админ)" as PartnerAdmin
+actor "IdP партнёра\n(Okta / Azure AD)" as PartnerIdP
+
+legend
+  <b>Изменения (Task4):</b>
+  <back:#C8E6C9>блок</back> — крупные новые блоки (окно изменений)
+  <back:#4CAF50>элемент</back> — небольшие новые элементы
+endlegend
+
+node "Control Plane (Global)" #C8E6C9 {
+  [Self-Service Portal] as Portal #4CAF50
+  [Onboarding Workflow Engine] as Workflow #4CAF50
+  [Tenant Manager] as TM #4CAF50
+  [Tenant Registry] as Registry #4CAF50
+  [Keycloak Organizations] as Keycloak #4CAF50
+  [SCIM Provisioner] as SCIM #4CAF50
+  [Feature Flags] as FF #4CAF50
+  [Provisioner\n(silo/pool)] as Provisioner #4CAF50
+}
+
+node "Observability" #C8E6C9 {
+  [OTel Collector] as OTel #4CAF50
+  [Grafana] as Grafana #4CAF50
+}
+
+PartnerAdmin --> Portal : 1. Заявка на онбординг
+Portal --> Workflow : 2. Запуск workflow
+Workflow --> TM : 3. Создать Organization
+TM --> Keycloak : 4. Organization + первый админ
+Keycloak --> PartnerAdmin : 5. Приглашение (email)
+
+PartnerAdmin --> Keycloak : 6. Настройка SSO
+Keycloak --> PartnerIdP : OIDC/SAML federation
+
+Workflow --> Provisioner : 7. Провижининг ресурсов\nв регионе тенанта
+Provisioner --> Registry : 8. Записать tenant metadata\n(region, isolation_model)
+Provisioner --> Keycloak : 9. Настроить роли
+Provisioner --> FF : 10. Базовые фича-флаги
+
+PartnerIdP --> SCIM : 11. Синхронизация пользователей
+SCIM --> Keycloak : 12. Создать пользователей
+
+Keycloak --> OTel : 13. Аудит-события\n(login, role change)
+OTel --> Grafana : 14. Дашборд онбординга
+
+note right of Workflow
+  Шаги 1–12 автоматизированы.
+  Ручного скрипта нет.
+  Цель: 2–4 недели на рынок.
+end note
+
+note bottom of Keycloak
+  Organization = tenant.
+  Роли: org-admin, operator, viewer,
+  finance, auditor, support.
+  Атрибуты: region, isolation_model.
+end note
+
+note bottom of Provisioner
+  Silo-ресурсы создаются в регионе
+  регистрации партнёра
+  (Сингапур / Джакарта / Сан-Паулу)
+  для соблюдения data residency.
+end note
+@enduml
